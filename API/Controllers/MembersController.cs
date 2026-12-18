@@ -1,6 +1,7 @@
 using API.DTOs;
 using API.Entities;
 using API.Extensions;
+using API.Helpers;
 using API.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,9 +12,9 @@ namespace API.Controllers;
 public class MembersController(IMemberRepository memberRepository, IPhotoService photoService) : BaseApiController
 {
     [HttpGet] // https://localhost:5001/api/members
-    public async Task<ActionResult<IReadOnlyList<Member>>> GetMembers()
+    public async Task<ActionResult<IReadOnlyList<Member>>> GetMembers([FromQuery]PagingParams pagingParams)
     {
-        return Ok(await memberRepository.GetMembersAsync());
+        return Ok(await memberRepository.GetMembersAsync(pagingParams));
     }
     
     
@@ -120,15 +121,24 @@ public class MembersController(IMemberRepository memberRepository, IPhotoService
 
         var photo = member.Photos.SingleOrDefault(x => x.Id == photoId);
 
-        if (photo == null || photo.Url == member.ImageUrl)
-        {
-            return BadRequest("This photo cannot be deleted");
-        }
+        if (photo == null) return BadRequest("This photo cannot be deleted");
 
         if (photo.PublicId != null)
         {
             var result = await photoService.DeletePhotoAsync(photo.PublicId);
             if (result.Error != null) return BadRequest(result.Error.Message);
+        }
+
+        if (photo.Url == member.ImageUrl)
+        {
+            // The main photo is being deleted: promote the oldest remaining photo, or clear the main image
+            var newMainUrl = member.Photos
+                .Where(x => x.Id != photo.Id)
+                .OrderBy(x => x.Id)
+                .FirstOrDefault()?.Url;
+
+            member.ImageUrl = newMainUrl;
+            member.User.ImageUrl = newMainUrl;
         }
 
         member.Photos.Remove(photo);
